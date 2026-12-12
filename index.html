@@ -1010,11 +1010,12 @@ async function uploadMyPhoto(file) {
   let img; try { img = await shrinkPhoto(file); } catch { return toast("Couldn't use that picture. Try another one."); }
   try {
     if (isAdmin()) { await store.commit([{ op:'set', path:`${B()}/photos/${mid}`, data: { img, at: Date.now(), by: st.user.uid } }]); toast('Photo updated 📷'); }
-    else { await store.commit([{ op:'set', path:`${B()}/photoReqs/${mid}`, data: { img, status: 'pending', at: Date.now(), by: st.user.uid } }]); toast('Photo sent. An admin will approve it soon.'); }
+    else { const path = `${B()}/photoReqs/${mid}`; await store.commit([{ op:'set', path, data: { img, status: 'pending', at: Date.now(), by: st.user.uid } }]); notify('photo', path); toast('Photo sent. An admin will approve it soon.'); }
   } catch (e) { console.error(e); toast(friendly(e)); }
 }
-function photoReqCard() {   // admin Overview
-  const reqs = (st.photoReqs || []).filter(r => r.status === 'pending' && typeof r.img === 'string' && r.img.startsWith('data:image/') && member(r.id)?.active !== false);
+const pendingPhotos = () => isAdmin() ? (st.photoReqs || []).filter(r => r.status === 'pending' && typeof r.img === 'string' && r.img.startsWith('data:image/') && member(r.id)?.active !== false) : [];
+function photoReqCard() {   // admin Overview + Settings (the Settings tab shows a red number while any are waiting)
+  const reqs = pendingPhotos();
   if (!reqs.length) return '';
   return `<div class="card"><div class="name">📷 Photos to approve</div><p class="sub" style="margin:4px 0 4px">Everyone in your group sees a photo once you approve it.</p>`
     + reqs.map(r => `<div class="flex" style="margin-top:10px"><img class="av" src="${esc(r.img)}" alt="" style="width:64px;height:64px"><div class="grow name">${esc(member(r.id)?.name || 'Someone')}</div>
@@ -1579,6 +1580,7 @@ const shareAppCard = () => `<div class="card center"><div class="name">📲 Shar
 function viewSettings() {   // admin
   const b = st.biz;
   return demoNote() + `<div class="card flex">${avatar(myName(), 52, st.profile.memberId)}<div class="grow"><div class="name">${esc(myName())}</div><div class="sub">${esc(st.user.email)} · Admin</div>${photoControls()}</div></div>
+  ${photoReqCard()}
   <form class="form card" data-form="biz"><h2>Group</h2>
     <label>Group name<input name="name" maxlength="60" value="${esc(b.name)}"></label>
     <label>Currency<select name="cur">${[...new Set([b.currency, ...CURRENCIES])].map(c => `<option ${c === b.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
@@ -1642,10 +1644,11 @@ function render() {
   const first = (myMember()?.name || '').trim().split(/\s+/)[0];
   $('#biz').textContent = p && st.biz && first && st.tab === tabs[0]?.[0] ? `Hi ${first}` : '';
   const nB = p && st.biz ? new Set(needsMe().map(b => b.seriesId || b.id)).size : 0;
-  const sig = tabs.map(t => t[0]).join() + '|' + st.tab + '|' + nB + '|' + nA;
+  const nP = p && st.biz ? pendingPhotos().length : 0;   // admins: photos waiting for approval
+  const sig = tabs.map(t => t[0]).join() + '|' + st.tab + '|' + nB + '|' + nA + '|' + nP;
   if (sig !== lastTabsSig) {
     lastTabsSig = sig;
-    $('#tabs').innerHTML = tabs.map(([k, l, i]) => `<button data-tab="${k}" ${k === st.tab ? 'aria-current="page"' : ''}><svg class="i" viewBox="0 0 24 24">${ICON[i]}</svg>${l}${k === 'schedule' && nB ? `<span class="dot">${nB}</span>` : k === 'activity' && nA ? `<span class="dot">${nA > 99 ? '99+' : nA}</span>` : ''}</button>`).join('');
+    $('#tabs').innerHTML = tabs.map(([k, l, i]) => `<button data-tab="${k}" ${k === st.tab ? 'aria-current="page"' : ''}><svg class="i" viewBox="0 0 24 24">${ICON[i]}</svg>${l}${k === 'schedule' && nB ? `<span class="dot">${nB}</span>` : k === 'activity' && nA ? `<span class="dot">${nA > 99 ? '99+' : nA}</span>` : k === 'settings' && nP ? `<span class="dot">${nP}</span>` : ''}</button>`).join('');
   }
   const a = document.activeElement;   // don't wipe the settings form while someone is typing in it
   if (a?.form?.dataset.form === 'biz' && /INPUT|SELECT/.test(a.tagName)) return;

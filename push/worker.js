@@ -148,6 +148,7 @@ async function handleNotify(env, body) {
   const path = String(body.path || '');
   if (body.kind === 'payout') return payoutChanged(env, uid, me, B, path);
   if (body.kind === 'booking') return bookingChanged(env, uid, me, B, path);
+  if (body.kind === 'photo') return photoAdded(env, uid, me, B, path);
   if (!path.startsWith(B + '/entries/') && !path.startsWith(B + '/weeks/')) return [400, { error: 'bad path' }];
   // Undone weeks are kept with status "unpaid". (Older app versions deleted the week; then its details come from the id.)
   let doc = await fsGet(env, path);
@@ -290,6 +291,20 @@ async function payoutChanged(env, uid, me, B, path) {
   for (const x of to) if (x.uid && !x.notifyOff && !done.has(x.uid)) { done.add(x.uid); work.push(pushToUid(env, x.uid, msg)); }
   const counts = await Promise.all(work);
   return [200, { sent: counts.reduce((a, b) => a + b, 0) }];
+}
+
+// Someone sent a new profile photo: tell the admins so they can approve it (tapping opens Settings).
+async function photoAdded(env, uid, me, B, path) {
+  if (!me.memberId || path !== `${B}/photoReqs/${me.memberId}`) return [400, { error: 'bad path' }];
+  const r = await fsGet(env, path);
+  if (!r || r.status !== 'pending' || Date.now() - (+r.at || 0) > 10 * 60 * 1000) return [200, { sent: 0 }];
+  const members = (await fsList(env, `${B}/members`)).filter(m => m.active !== false);
+  const who = members.find(m => m.id === me.memberId)?.name || 'Someone';
+  const msg = { title: `${who} added a profile photo 📷`, body: 'Tap to approve it.', url: APP_URL + '?tab=settings' };
+  const done = new Set([uid]), work = [];
+  for (const a of members) if (a.role === 'admin' && a.uid && !a.notifyOff && !done.has(a.uid)) { done.add(a.uid); work.push(pushToUid(env, a.uid, msg)); }
+  const counts = await Promise.all(work);
+  return [200, { sent: counts.reduce((x, y) => x + y, 0) }];
 }
 
 // Schedule: a family asked a sitter for a time, the sitter answered, or someone changed or cancelled it.
