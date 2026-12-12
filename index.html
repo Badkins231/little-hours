@@ -51,6 +51,8 @@ svg.i{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke
 .center{text-align:center}
 .big{font-size:34px;font-weight:800;letter-spacing:-.02em}
 .av{flex:none;display:inline-grid;place-items:center;width:40px;height:40px;border-radius:50%;color:#fff;font-weight:800;font-size:15px}
+img.av{object-fit:cover;background:var(--line)}
+.famlink{display:flex;align-items:center;gap:10px;background:none;border:0;padding:0;margin:0;color:inherit;font:inherit;font-weight:700;text-align:left;cursor:pointer;min-width:0}
 .btn{font-weight:700;border:0;border-radius:999px;padding:11px 18px;background:var(--line);color:var(--text);min-height:46px;cursor:pointer;white-space:nowrap}
 .btn.primary{background:var(--accent);color:#fff;box-shadow:0 4px 14px rgba(122,92,255,.3)}
 .btn.soft{background:var(--accent-2);color:var(--accent)}
@@ -212,7 +214,11 @@ function money(n) {
 }
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2600); }
 const AV_COLORS = ['#7a5cff', '#ff6f91', '#0f9d77', '#f08c00', '#2c74d6', '#c2410c', '#9c36b5'];
-function avatar(name, size = 40) {
+// Pass the person's id (mid) to show their approved profile photo instead of initials.
+const photoOf = mid => { const p = mid && st.photos?.[mid]; return typeof p === 'string' && p.startsWith('data:image/') ? p : null; };
+function avatar(name, size = 40, mid = null) {
+  const ph = photoOf(mid);
+  if (ph) return `<img class="av" src="${esc(ph)}" alt="" style="width:${size}px;height:${size}px">`;
   const n = String(name || '?').trim(), init = n.split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
   const c = AV_COLORS[[...n].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % AV_COLORS.length];
   return `<span class="av" style="background:${c};width:${size}px;height:${size}px;font-size:${Math.round(size * .38)}px">${esc(init)}</span>`;
@@ -369,7 +375,7 @@ function subscribeBiz() {
     if (e?.code === 'permission-denied' && st.profile && retries < 5) { retrying = true; retries++; setTimeout(() => { if (st.profile) subscribeBiz(); }, 800 * retries); return; }
     console.error(e); toast(friendly(e));
   };
-  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], offers: {}, coverSrc: {}, got: {}, detail: null, actFam: null, actMid: null, actType: null });
+  Object.assign(st, { biz: null, members: [], families: [], entries: [], weeks: [], deletedEntries: [], allWeeks: [], payouts: {}, toMe: [], bookings: [], offers: {}, coverSrc: {}, got: {}, detail: null, actFam: null, actMid: null, actType: null, photos: {}, photoReqs: [], myPhotoReq: null });
   const setOffers = d => { st.offers = Object.fromEntries(d.map(x => [x.id, x])); render(); };
   const coverSub = {};
   const p = st.profile; if (!p) return;
@@ -386,6 +392,10 @@ function subscribeBiz() {
     render();
   }, onErr));
   bizUnsubs.push(store.watch(C('payouts'), null, d => { st.payouts = Object.fromEntries(d.map(x => [x.id, x])); render(); }, () => {}));
+  // Profile photos: approved ones for everyone; new ones wait for an admin (admins see all requests, others only their own).
+  bizUnsubs.push(store.watch(C('photos'), null, d => { st.photos = Object.fromEntries(d.map(x => [x.id, x.img])); render(); }, () => {}));
+  if (p.role === 'admin') bizUnsubs.push(store.watch(C('photoReqs'), null, d => { st.photoReqs = d; render(); }, () => {}));
+  else if (p.memberId) bizUnsubs.push(store.watchDoc(C('photoReqs/' + p.memberId), d => { st.myPhotoReq = d; render(); }, () => {}));
   if (p.role === 'sitter' || p.role === 'watcher') bizUnsubs.push(store.watch(C('weeks'), ['paidTo', '==', p.memberId], d => { st.toMe = d; render(); }, () => {}));
   if (p.role === 'admin') {
     for (const c of ['members', 'families', 'entries', 'weeks']) bizUnsubs.push(store.watch(C(c), null, set(c), onErr));
@@ -738,7 +748,7 @@ function gettingStarted() {
 function viewOverview() {   // admin + parent
   if (st.detail) return viewDetail();
   const key = dIn(curWk);
-  let h = isAdmin() ? gettingStarted() : '';
+  let h = isAdmin() ? gettingStarted() + photoReqCard() : '';
   if (isAdmin() && st.biz && !st.biz.live) h += `<p class="hint center" style="margin:0 0 10px">🧪 Practice mode · clear test data and go live in Settings</p>`;
   h += nextUpCard();
   h += weekNav();
@@ -757,7 +767,7 @@ function viewOverview() {   // admin + parent
     h += `<h3>${isAdmin() ? '🏡 ' + esc(g.f.name) : 'Your sitters'}</h3>`;
     h += g.rows.length ? '<div class="list">' + g.rows.map(s => {
       const stt = statusOf(s);
-      return `<button class="row" data-act="openPair" data-mid="${s.mid}" data-fid="${s.fid}">${avatar(sitterName(s.mid))}<div class="grow"><div class="name">${esc(sitterName(s.mid))}</div>
+      return `<button class="row" data-act="openPair" data-mid="${s.mid}" data-fid="${s.fid}">${avatar(sitterName(s.mid), 40, s.mid)}<div class="grow"><div class="name">${esc(sitterName(s.mid))}</div>
         <div class="sub">${esc(kindOf(s.mid))} · ${fmtH(s.hours)} · ${money(s.amount)}</div></div><span class="badge ${stt.c}">${stt.t}</span><span class="chev">›</span></button>`;
     }).join('') + '</div>' : `<p class="muted" style="margin:0 6px">No sitters assigned yet.${isAdmin() ? ' Tap the family in Families to assign one.' : ''}</p>`;
   }
@@ -765,7 +775,7 @@ function viewOverview() {   // admin + parent
   const older = pairsOf(x => x.weekKey < key).filter(p => owing(pairSummary(p.mid, p.fid, p.key)));
   if (older.length) h += '<h3>⏰ Earlier weeks still owed</h3><div class="list">' + older.map(p => {
     const s = pairSummary(p.mid, p.fid, p.key);
-    return `<button class="row" data-act="openPair" data-mid="${p.mid}" data-fid="${p.fid}" data-key="${p.key}">${avatar(sitterName(p.mid), 34)}
+    return `<button class="row" data-act="openPair" data-mid="${p.mid}" data-fid="${p.fid}" data-key="${p.key}">${avatar(sitterName(p.mid), 34, p.mid)}
       <div class="grow"><div class="name">${esc(sitterName(p.mid))}${isAdmin() ? ` · ${esc(famName(p.fid))}` : ''}</div><div class="sub">Week of ${fmtDate(parseDT(p.key), { month:'short', day:'numeric' })} · ${fmtH(s.hours)}</div></div>
       <div class="right">${money(s.amount)}</div></button>`;
   }).join('') + '</div>';
@@ -775,7 +785,7 @@ function viewOverview() {   // admin + parent
 function viewDetail() {
   const { mid, fid } = st.detail;
   let h = `<button class="back" data-act="back">‹ Back</button>
-    <div class="flex" style="margin:6px 0 4px">${avatar(sitterName(mid), 52)}<div class="grow"><div class="name" style="font-size:22px">${esc(sitterName(mid))}</div>
+    <div class="flex" style="margin:6px 0 4px">${avatar(sitterName(mid), 52, mid)}<div class="grow"><div class="name" style="font-size:22px">${esc(sitterName(mid))}</div>
     <div class="sub">${esc(kindOf(mid))} for ${esc(famName(fid))} · ${money(rateFor(mid, fid))}/hr</div></div></div>`
     + (isAdmin() || isParent() ? `<button class="btn primary block" data-act="newBooking" data-mid="${mid}" data-fid="${fid}">📅 Ask ${esc(sitterName(mid).split(' ')[0])} to sit</button>` : '')
     + weekNav() + pairBlock(mid, fid);
@@ -801,7 +811,7 @@ function viewPeople() {
   const row = m => {
     const extra = m.role === 'sitter' ? `${m.kind || 'Babysitter'} · ${money(m.rate)}/hr · ${st.families.filter(f => f.sitters?.[m.id]).map(f => f.name).join(', ') || 'no family yet'}`
       : m.role === 'payer' ? famName(m.familyId) : m.role === 'watcher' ? 'Parent of ' + ((m.watchIds || []).map(sitterName).join(', ') || 'no one yet') : 'Admin';
-    return `<button class="row" data-act="editMember" data-id="${m.id}">${avatar(m.name)}<div class="grow"><div class="name">${esc(m.name)}${m.notifyOff ? ' 🔕' : ''}${m.uid === st.biz.ownerUid ? ' <span class="badge">Owner</span>' : ''}</div>
+    return `<button class="row" data-act="editMember" data-id="${m.id}">${avatar(m.name, 40, m.id)}<div class="grow"><div class="name">${esc(m.name)}${m.notifyOff ? ' 🔕' : ''}${m.uid === st.biz.ownerUid ? ' <span class="badge">Owner</span>' : ''}</div>
       <div class="sub">${esc(extra)}</div>${m.joinedEmail || m.email ? `<div class="sub">✉️ ${esc(m.joinedEmail || m.email)}</div>` : ''}</div>${m.uid ? '<span class="badge ok">Joined</span>' : `<span class="badge warn">Code ${esc(m.invite)}</span>`}<span class="chev">›</span></button>`;
   };
   const sect = (t, a) => a.length ? `<h3>${t}</h3><div class="list">${a.map(row).join('')}</div>` : '';
@@ -972,13 +982,52 @@ function viewActivity() {
 }
 document.addEventListener('change', e => { const k = e.target.dataset?.filter; if (k) { st[k] = e.target.value || null; render(); } });
 
+/* ---------- profile photos ----------
+   Stored as a small square JPEG inside the database (no paid file storage needed).
+   Admins' photos show right away; everyone else's wait in photoReqs until an admin approves them. */
+function photoControls() {
+  const mid = st.profile?.memberId; if (!mid) return '';
+  const has = !!photoOf(mid), req = st.myPhotoReq;
+  const note = isAdmin() ? '' : req?.status === 'pending' ? '<p class="sub" style="margin:6px 0 0">⏳ New photo sent. It shows once an admin approves it.</p>'
+    : req?.status === 'rejected' ? `<p class="sub" style="margin:6px 0 0">Your photo wasn't approved. Try a different one. <button class="btn small" data-act="clearPhotoNote" style="margin:0 0 0 4px;min-height:0;padding:2px 10px">OK</button></p>` : '';
+  return `<div class="btnrow" style="margin:8px 0 0"><button class="btn soft small" data-act="pickPhoto" style="margin:0">📷 ${has ? 'Change photo' : 'Add a photo'}</button>`
+    + `${has ? '<button class="btn small" data-act="removeMyPhoto" style="margin:0">Remove photo</button>' : ''}</div>${note}`;
+}
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
+    const S = 256, side = Math.min(img.naturalWidth, img.naturalHeight);
+    if (!side) throw new Error('empty');
+    const c = document.createElement('canvas'); c.width = c.height = S;
+    c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, S, S);   // centre square
+    for (const q of [0.82, 0.7, 0.55, 0.4]) { const d = c.toDataURL('image/jpeg', q); if (d.length < 100000) return d; }
+    throw new Error('too big');
+  } finally { URL.revokeObjectURL(url); }
+}
+async function uploadMyPhoto(file) {
+  const mid = st.profile?.memberId; if (!file || !mid) return;
+  let img; try { img = await shrinkPhoto(file); } catch { return toast("Couldn't use that picture. Try another one."); }
+  try {
+    if (isAdmin()) { await store.commit([{ op:'set', path:`${B()}/photos/${mid}`, data: { img, at: Date.now(), by: st.user.uid } }]); toast('Photo updated 📷'); }
+    else { await store.commit([{ op:'set', path:`${B()}/photoReqs/${mid}`, data: { img, status: 'pending', at: Date.now(), by: st.user.uid } }]); toast('Photo sent. An admin will approve it soon.'); }
+  } catch (e) { console.error(e); toast(friendly(e)); }
+}
+function photoReqCard() {   // admin Overview
+  const reqs = (st.photoReqs || []).filter(r => r.status === 'pending' && typeof r.img === 'string' && r.img.startsWith('data:image/') && member(r.id)?.active !== false);
+  if (!reqs.length) return '';
+  return `<div class="card"><div class="name">📷 Photos to approve</div><p class="sub" style="margin:4px 0 4px">Everyone in your group sees a photo once you approve it.</p>`
+    + reqs.map(r => `<div class="flex" style="margin-top:10px"><img class="av" src="${esc(r.img)}" alt="" style="width:64px;height:64px"><div class="grow name">${esc(member(r.id)?.name || 'Someone')}</div>
+      <button class="btn primary small" data-act="approvePhoto" data-id="${r.id}" style="margin:0">Approve</button><button class="btn small" data-act="rejectPhoto" data-id="${r.id}" style="margin:0 0 0 6px">Reject</button></div>`).join('') + '</div>';
+}
+
 function viewAccount() {   // parent + sitter + sitter's parent
   const m = myMember();
-  let h = demoNote() + `<div class="card flex">${avatar(m?.name || '?', 52)}<div class="grow"><div class="name">${esc(m?.name || '')}</div><div class="sub">${esc(st.user.email)}</div>
-    <div class="sub">${isSitter() ? esc(m?.kind || 'Babysitter') : ROLE[st.profile.role]} · ${esc(st.biz.name)}</div></div></div>`;
+  let h = demoNote() + `<div class="card flex">${avatar(m?.name || '?', 52, m?.id)}<div class="grow"><div class="name">${esc(m?.name || '')}</div><div class="sub">${esc(st.user.email)}</div>
+    <div class="sub">${isSitter() ? esc(m?.kind || 'Babysitter') : ROLE[st.profile.role]} · ${esc(st.biz.name)}</div>${photoControls()}</div></div>`;
   if (isSitter()) h += '<h3>My families</h3>' + (st.families.length ? '<div class="list">' + st.families.map(f => `<div class="row">${avatar(f.name, 34)}<div class="grow name">${esc(f.name)}</div><div class="right">${money(rateFor(st.profile.memberId, f.id))}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>');
   if (isWatcher()) h += `<p class="muted" style="margin:10px 6px">Parent of ${esc((st.profile.watchIds || []).map(sitterName).join(', ') || 'no one yet')}. You can see their hours and payments, but can't change anything.</p>`;
-  if (isParent() && st.families[0]) { const f = st.families[0]; h += `<h3>${esc(f.name)} · sitters</h3>` + (Object.keys(f.sitters || {}).length ? '<div class="list">' + Object.entries(f.sitters).map(([, s]) => `<div class="row">${avatar(s.name, 34)}<div class="grow name">${esc(s.name)}</div><div class="right">${money(s.rate)}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>'); }
+  if (isParent() && st.families[0]) { const f = st.families[0]; h += `<h3>${esc(f.name)} · sitters</h3>` + (Object.keys(f.sitters || {}).length ? '<div class="list">' + Object.entries(f.sitters).map(([sid, s]) => `<div class="row">${avatar(s.name, 34, sid)}<div class="grow name">${esc(s.name)}</div><div class="right">${money(s.rate)}/hr</div></div>`).join('') + '</div>' : '<p class="muted">None yet.</p>'); }
   if (isSitter() || isWatcher()) { const p = payout(st.profile.memberId);
     h += `<form class="form card" data-form="payout"><h2>💳 How you get paid</h2><p class="muted" style="margin:0">Parents see a button that opens your payment app with the amount filled in. Fill in the ones you use.</p>
       ${payoutFields(p)}${p.payTo ? `<p class="hint">Your pay is sent to <b>${esc(personName(p.payTo))}</b>. Ask your admin to change that.</p>` : ''}<p class="formmsg" role="alert"></p><button class="btn primary block">Save</button></form>`; }
@@ -1070,7 +1119,7 @@ function bookingRow(b, noDay) {
     : b.coverOffer && now === 'accepted' ? `<div class="sub">🔄 Asked ${esc(joinAnd((b.coverTo || []).map(firstName)))} to cover</div>` : '';
   const title = isSitter() ? famName(b.familyId) : isParent() ? sitterName(b.memberId) : `${sitterName(b.memberId)} · ${famName(b.familyId)}`;
   const when = b.status === 'countered' && b.reply ? `${bkSpan(b)} → can do ${bkReplyWhen(b, b.reply)}` : bkSpan(b);
-  return `<button class="row" data-act="openBooking" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36)}<div class="grow"><div class="name">${esc(title)}</div>
+  return `<button class="row" data-act="openBooking" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36, isSitter() ? null : b.memberId)}<div class="grow"><div class="name">${esc(title)}</div>
     <div class="sub">${b.seriesId ? '🔁 ' : ''}${noDay ? "" : esc(bkDay(b.date)) + " · "}${esc(when)}</div>${grp}${b.note ? `<div class="sub">📝 ${esc(b.note)}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`;
 }
 // Family side: one row for an open request sent to several sitters.
@@ -1095,7 +1144,7 @@ function seriesRow(list) {
   const b = list[0], mixed = new Set(list.map(bkS)).size > 1;
   const s = list.some(x => (sitterSide(x) && bkS(x) === 'requested') || (familySide(x) && bkS(x) === 'countered')) ? { t: 'Please answer', c: 'warn' } : mixed ? { t: `${list.length} days`, c: '' } : (BK[bkS(b)] || BK.requested);
   const title = isSitter() ? famName(b.familyId) : isParent() ? sitterName(b.memberId) : `${sitterName(b.memberId)} · ${famName(b.familyId)}`;
-  return `<button class="row" data-act="openSeries" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36)}<div class="grow"><div class="name">${esc(title)}</div>
+  return `<button class="row" data-act="openSeries" data-id="${b.id}">${avatar(isSitter() ? famName(b.familyId) : sitterName(b.memberId), 36, isSitter() ? null : b.memberId)}<div class="grow"><div class="name">${esc(title)}</div>
     <div class="sub">🔁 ${esc(seriesTxt(b.series))} · ${esc(bkSpan(b))}</div><div class="sub">${list.length} days from ${esc(bkDay(b.date))}${mixed ? ' · ' + esc(Object.entries(list.reduce((a, x) => (a[(BK[bkS(x)] || BK.requested).t] = (a[(BK[bkS(x)] || BK.requested).t] || 0) + 1, a), {})).map(([t, n]) => `${n} ${t.toLowerCase()}`).join(', ')) : ''}</div></div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`;
 }
 // Rows for a list of bookings, with the days of a repeating booking folded into one row (where its first day falls).
@@ -1271,7 +1320,7 @@ function offerSheet(b) {
   const o = offerOf(b); if (!o) return bookingSheet(b.id);
   const bs = groupOf(b), future = !bkStarted(b) || bs.some(x => ['requested', 'countered'].includes(x.status)), f = (o.filled || []).length, h = {};
   const rows = bs.map(x => { h['bk_' + x.id] = () => () => bookingSheet(x.id); const s = BK[bkS(x)] || BK.requested;
-    return `<button class="row" value="bk_${x.id}" formnovalidate style="width:100%">${avatar(sitterName(x.memberId), 32)}<div class="grow"><div class="name">${esc(sitterName(x.memberId))}</div>${x.status === 'countered' && x.reply ? `<div class="sub">Can do ${esc(bkReplyWhen(x, x.reply))}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`; }).join('');
+    return `<button class="row" value="bk_${x.id}" formnovalidate style="width:100%">${avatar(sitterName(x.memberId), 32, x.memberId)}<div class="grow"><div class="name">${esc(sitterName(x.memberId))}</div>${x.status === 'countered' && x.reply ? `<div class="sub">Can do ${esc(bkReplyWhen(x, x.reply))}</div>` : ''}</div><span class="badge ${s.c}">${s.t}</span><span class="chev">›</span></button>`; }).join('');
   openSheet(`<h2>Open request 👥</h2><p class="sub" style="margin:0">${esc(famName(b.familyId))} · ${o.need === 1 ? 'first to say yes gets it' : `need ${o.need}`} · ${f} of ${o.need} filled</p>
     <div class="card" style="margin:12px 0"><div class="name">${esc(bkDay(b.date))} · ${esc(bkSpan(b))}</div>${b.note ? `<div class="sub">📝 ${esc(b.note)}</div>` : ''}</div>
     <div class="list">${rows}</div>
@@ -1529,7 +1578,7 @@ const shareAppCard = () => `<div class="card center"><div class="name">📲 Shar
 
 function viewSettings() {   // admin
   const b = st.biz;
-  return demoNote() + `<div class="card flex">${avatar(myName(), 52)}<div class="grow"><div class="name">${esc(myName())}</div><div class="sub">${esc(st.user.email)} · Admin</div></div></div>
+  return demoNote() + `<div class="card flex">${avatar(myName(), 52, st.profile.memberId)}<div class="grow"><div class="name">${esc(myName())}</div><div class="sub">${esc(st.user.email)} · Admin</div>${photoControls()}</div></div>
   <form class="form card" data-form="biz"><h2>Group</h2>
     <label>Group name<input name="name" maxlength="60" value="${esc(b.name)}"></label>
     <label>Currency<select name="cur">${[...new Set([b.currency, ...CURRENCIES])].map(c => `<option ${c === b.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
@@ -1609,7 +1658,7 @@ let sheetHandlers = {};
 // Every sheet gets a ✕ that stays at the top while scrolling, and tapping the dimmed area above it closes it too.
 // (type="button" so pressing Return in a box still saves instead of closing.)
 sheet.addEventListener('click', e => { if (e.target === sheet || e.target.closest?.('.sheetx')) sheet.close(); });
-function openSheet(html, handlers, kind = '') { sheetForm.innerHTML = `<button type="button" class="sheetx" aria-label="Close">✕</button>` + html; sheetForm.dataset.kind = kind; sheetHandlers = handlers; sheet.showModal(); sheet.scrollTop = 0;
+function openSheet(html, handlers, kind = '') { sheetForm.innerHTML = `<button type="button" class="sheetx" aria-label="Close">✕</button>` + html; sheetForm.dataset.kind = kind; sheetForm.dataset.dirty = ''; sheetHandlers = handlers; sheet.showModal(); sheet.scrollTop = 0;
   if (document.activeElement?.matches('input, textarea, select')) document.activeElement.blur(); }   // don't pop the keyboard up until someone taps a box
 sheetForm.addEventListener('submit', async e => {
   e.preventDefault();
@@ -1821,14 +1870,16 @@ function familySheet(id) {
   openSheet(`<h2>${f ? esc(f.name) : 'Add a family'} 🏡</h2>
     <label>Family name<input name="name" required maxlength="60" value="${esc(f?.name)}" placeholder="e.g. The Smiths"></label>
     <h3 style="margin-left:0">Sitters & hourly pay</h3>
-    ${Object.entries(cur).map(([mid, s]) => `<div class="assign">${avatar(sitterName(mid), 34)}<span class="grow name">${esc(sitterName(mid))}</span>
+    ${Object.entries(cur).map(([mid, s]) => `<div class="assign"><button type="button" class="grow famlink" data-act="openFromFam" data-id="${mid}" data-fam="${f.id}" aria-label="Open ${esc(sitterName(mid))}'s profile">${avatar(sitterName(mid), 34, mid)}<span>${esc(sitterName(mid))} <span class="chev">›</span></span></button>
       <input type="number" name="rate_${mid}" min="0" step="0.01" inputmode="decimal" value="${s.rate}" aria-label="Rate">
       <label class="check" style="margin:0;font-size:14px!important"><input type="checkbox" name="rm_${mid}"> Remove</label></div>`).join('') || '<p class="hint">No sitters yet.</p>'}
     ${free.length ? `<div class="two" style="grid-template-columns:2fr 1fr"><label>Assign a sitter<select name="add"><option value="">Choose…</option>${free.map(m => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></label>
       <label>$/hr<input type="number" name="addRate" min="0" step="0.01" inputmode="decimal"></label></div>`
       : sitters.length ? '' : '<p class="hint">Add sitters in the People tab first.</p>'}
     <label class="check" style="margin-top:14px"><input type="checkbox" name="notify" ${f?.muted ? '' : 'checked'}> 🔔 Send notifications about this family</label>
-    ${f ? `<h3 style="margin-left:0">Parents</h3><p class="hint" style="margin-top:0">${parents.length ? esc(parents.map(p => p.name + (p.uid ? ' ✓' : ` (code ${p.invite})`)).join(', ')) : 'None yet.'} Every parent in a family sees the same hours and can mark weeks paid.</p>
+    ${f ? `<h3 style="margin-left:0">Parents</h3>
+      ${parents.map(p => `<div class="assign"><button type="button" class="grow famlink" data-act="openFromFam" data-id="${p.id}" data-fam="${f.id}" aria-label="Open ${esc(p.name)}'s profile">${avatar(p.name, 34, p.id)}<span>${esc(p.name)} <span class="chev">›</span></span></button><span class="sub">${p.uid ? 'Joined ✓' : `Code ${esc(p.invite)}`}</span></div>`).join('')}
+      <p class="hint" style="margin-top:${parents.length ? '8px' : '0'}">${parents.length ? 'Tap a name to open their profile. ' : 'None yet. '}Every parent in a family sees the same hours and can mark weeks paid.</p>
       <button type="button" class="btn pink small" data-act="addParentTo" data-id="${f.id}">+ Add a parent</button>` : ''}
     ${sheetActions({ del: f && !hasHours ? 'Delete' : '' })}`, {
     async save(fd) {
@@ -1849,13 +1900,15 @@ function familySheet(id) {
   }, 'family');
 }
 
-function memberSheet(id, role, presetFid) {
+function memberSheet(id, role, presetFid, backFid = null) {
   const m = id ? member(id) : null; role = m?.role ?? role;
   const owner = m && m.uid === st.biz.ownerUid;
   const fams = [...st.families].sort(byName);
   const title = m ? esc(m.name) : { sitter:'Add a sitter or nanny 💜', payer:'Add a parent 👪', watcher:"Add a sitter's parent 👀", admin:'Add an admin ⭐' }[role];
   const allSitters = st.members.filter(x => x.role === 'sitter' && x.active).sort(byName);
-  openSheet(`<h2>${title}</h2>
+  openSheet(`${backFid && family(backFid) ? `<button type="button" class="btn soft small" data-act="backToFam" data-id="${backFid}" style="margin:0 0 6px">← ${esc(famName(backFid))}</button>` : ''}
+    <h2>${title}</h2>
+    ${m && photoOf(m.id) ? `<div class="flex" style="margin:0 0 8px">${avatar(m.name, 64, m.id)}<button type="button" class="btn small" data-act="removePhotoFor" data-id="${m.id}" style="margin:0">Remove photo</button></div>` : ''}
     <label>Name<input name="name" required maxlength="60" autocomplete="off" value="${esc(m?.name)}"></label>
     ${owner ? '' : `<label>Email <span style="font-weight:500">${m?.uid ? '(they sign in with this; changing it changes their login)' : '(they sign up with this, and get connected automatically)'}</span><input type="email" name="email" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="email" placeholder="name@gmail.com" value="${esc(m?.joinedEmail || m?.email)}"></label>`}
     ${m && !owner ? `<label>Role<select name="role">${['sitter', 'payer', 'watcher', 'admin'].map(r => `<option value="${r}" ${r === role ? 'selected' : ''}>${ROLE[r]}</option>`).join('')}</select></label>` : `<input type="hidden" name="role" value="${role}">`}
@@ -2125,6 +2178,35 @@ const ACT = {
     try { await store.resetPw(e); toast('Reset email sent ✉️'); } catch (err) { alert(friendly(err)); }
   },
   copyText(_, el) { navigator.clipboard?.writeText(el.dataset.text).then(() => toast('Copied'), () => toast(el.dataset.text)); },
+  async approvePhoto(id) {
+    const r = (st.photoReqs || []).find(x => x.id === id); if (!r?.img) return;
+    try { await store.commit([{ op:'set', path:`${B()}/photos/${id}`, data: { img: r.img, at: Date.now(), by: st.user.uid } }, { op:'delete', path:`${B()}/photoReqs/${id}` }]); toast('Approved ✓'); }
+    catch (e) { console.error(e); toast(friendly(e)); }
+  },
+  async rejectPhoto(id) {
+    if (!confirm(`Reject ${member(id)?.name || 'this'}'s photo? They'll be asked to pick another one.`)) return;
+    try { await store.commit([{ op:'set', path:`${B()}/photoReqs/${id}`, data: { img: '', status: 'rejected', at: Date.now(), by: st.user.uid } }]); toast('Photo rejected'); }
+    catch (e) { console.error(e); toast(friendly(e)); }
+  },
+  async removeMyPhoto() {
+    if (!confirm('Remove your photo?')) return;
+    try { await store.commit([{ op:'delete', path:`${B()}/photos/${st.profile.memberId}` }]); toast('Photo removed'); } catch (e) { console.error(e); toast(friendly(e)); }
+  },
+  async removePhotoFor(id) {   // admin, from someone's profile
+    if (!confirm(`Remove ${member(id)?.name || 'their'}'s photo?`)) return;
+    try { await store.commit([{ op:'delete', path:`${B()}/photos/${id}` }]); toast('Photo removed'); sheet.close(); } catch (e) { console.error(e); toast(friendly(e)); }
+  },
+  pickPhoto() { photoInput.click(); },
+  clearPhotoNote() { store.commit([{ op:'delete', path:`${B()}/photoReqs/${st.profile.memberId}` }]).catch(() => {}); },
+  // From a family's screen, open one of its people; their screen has a link back to the family.
+  openFromFam(id, el) {
+    if (sheetForm.dataset.dirty && !confirm('Leave without saving your changes to this family?')) return;
+    memberSheet(id, null, null, el.dataset.fam || null);
+  },
+  backToFam(id) {
+    if (sheetForm.dataset.dirty && !confirm('Leave without saving your changes?')) return;
+    familySheet(id);
+  },
   shareApp() {
     if (navigator.share) navigator.share({ title: 'Couple Hours', url: APP_LINK }).catch(() => {});
     else navigator.clipboard?.writeText(APP_LINK).then(() => toast('Link copied'), () => toast(APP_LINK));
@@ -2215,6 +2297,11 @@ sheetForm.addEventListener('input', e => {
   if (k === 'member' && t.name === 'role') { sheetForm.querySelectorAll('[data-for]').forEach(d => d.hidden = d.dataset.for !== t.value); sheetForm.querySelectorAll('[data-notfor]').forEach(d => d.hidden = d.dataset.notfor === t.value); }
   if (k === 'member' && t.name === 'fid') sheetForm.querySelector('[data-newfam]').hidden = t.value !== 'new';
 });
+sheetForm.addEventListener('input', () => { sheetForm.dataset.dirty = '1'; });   // unsaved changes in the open sheet
+// Picking a profile photo (Account / admin Settings). One hidden picker that lives outside the screen, so redraws can't lose the choice.
+const photoInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true });
+document.body.appendChild(photoInput);
+photoInput.addEventListener('change', () => { const f = photoInput.files?.[0]; photoInput.value = ''; uploadMyPhoto(f); });
 // Coming back to the app: notifications may have bumped the icon number while it was in the background, so re-check it.
 document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; badgeNow = null; if (!sheet.open) render(); });
 // Pull down at the top of any tab to reload: picks up the newest version of the app (data is already live).

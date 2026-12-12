@@ -74,6 +74,7 @@ service cloud.firestore {
         && bookingAfter(b, d.coverFor).memberId == me().memberId && bookingAfter(b, d.coverFor).familyId == d.familyId
         && bookingAfter(b, d.coverFor).date == d.date && bookingAfter(b, d.coverFor).start == d.start && bookingAfter(b, d.coverFor).end == d.end;
     }
+    function okPhoto(s) { return s is string && s.size() > 100 && s.size() < 150000; }
     function validEntry(d) {
       return d.memberId is string && d.familyId is string && d.date is string && d.start is string && d.end is string
         && d.weekKey is string && d.rate is number && d.note is string && d.note.size() <= 200;
@@ -166,6 +167,21 @@ service cloud.firestore {
           || (inBiz(b) && me().memberId == m
               && request.resource.data.get('payTo', null) == (resource == null ? null : resource.data.get('payTo', null))));
         allow delete: if false;
+      }
+
+      // Profile photos (a small picture stored as text). Everyone in the group sees approved photos.
+      // Admins put photos up directly (their own, or by approving someone's). Everyone else's new photo
+      // waits in photoReqs, which only they and the admins can see, until an admin approves or rejects it.
+      match /photos/{m} {
+        allow read: if inBiz(b);
+        allow create, update: if isAdmin(b) && okPhoto(request.resource.data.img);
+        allow delete: if isAdmin(b) || (inBiz(b) && me().memberId == m);
+      }
+      match /photoReqs/{m} {
+        allow read: if isAdmin(b) || (inBiz(b) && me().memberId == m);
+        allow create, update: if (inBiz(b) && me().memberId == m && request.resource.data.status == 'pending' && okPhoto(request.resource.data.img))
+          || (isAdmin(b) && request.resource.data.status == 'rejected' && request.resource.data.img == '');
+        allow delete: if isAdmin(b) || (inBiz(b) && me().memberId == m);
       }
 
       match /weeks/{w} {
