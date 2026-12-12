@@ -993,21 +993,70 @@ function photoControls() {
   return `<div class="btnrow" style="margin:8px 0 0"><button class="btn soft small" data-act="pickPhoto" style="margin:0">📷 ${has ? 'Change photo' : 'Add a photo'}</button>`
     + `${has ? '<button class="btn small" data-act="removeMyPhoto" style="margin:0">Remove photo</button>' : ''}</div>${note}`;
 }
-async function shrinkPhoto(file) {
+// A picked picture, scaled down first (phone photos are 12+ megapixels) so moving it around stays smooth.
+async function loadPhoto(file) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = url; });
-    const S = 256, side = Math.min(img.naturalWidth, img.naturalHeight);
-    if (!side) throw new Error('empty');
-    const c = document.createElement('canvas'); c.width = c.height = S;
-    c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, S, S);   // centre square
-    for (const q of [0.82, 0.7, 0.55, 0.4]) { const d = c.toDataURL('image/jpeg', q); if (d.length < 100000) return d; }
-    throw new Error('too big');
+    const w = img.naturalWidth, h = img.naturalHeight; if (!w || !h) throw new Error('empty');
+    const k = Math.min(1, 1200 / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return c;
   } finally { URL.revokeObjectURL(url); }
 }
+// The part of the picture inside the circle, as a small square JPEG. v = the editor's position/zoom.
+function cropPhoto(src, v) {
+  const S = 256, k = S / v.V, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, S, S);
+  g.drawImage(src, v.ox * k, v.oy * k, src.width * v.scale * k, src.height * v.scale * k);
+  for (const q of [0.82, 0.7, 0.55, 0.4]) { const d = c.toDataURL('image/jpeg', q); if (d.length < 100000) return d; }
+  throw new Error('too big');
+}
+// Picked a picture: let them drag and zoom it into the circle first, then save it.
 async function uploadMyPhoto(file) {
-  const mid = st.profile?.memberId; if (!file || !mid) return;
-  let img; try { img = await shrinkPhoto(file); } catch { return toast("Couldn't use that picture. Try another one."); }
+  if (!file || !st.profile?.memberId) return;
+  let src; try { src = await loadPhoto(file); } catch { return toast("Couldn't use that picture. Try another one."); }
+  photoEditor(src);
+}
+function photoEditor(src) {
+  const V = 260, base = Math.max(V / src.width, V / src.height);   // at zoom 1 the picture just fills the circle
+  const v = { V, zoom: 1, scale: base, ox: (V - src.width * base) / 2, oy: (V - src.height * base) / 2 };
+  openSheet(`<h2>Adjust your photo</h2><p class="sub" style="margin:0 0 12px">Drag to move it. Pinch or use the slider to zoom.</p>
+    <canvas id="cropCv" width="${V * 2}" height="${V * 2}" style="display:block;margin:0 auto;width:${V}px;height:${V}px;border-radius:50%;touch-action:none;cursor:grab;background:var(--line)"></canvas>
+    <label style="margin-top:14px">Zoom<input type="range" id="cropZoom" min="1" max="4" step="0.01" value="1"></label>
+    ${sheetActions({ save: 'Use photo' })}`, {
+    async save() {
+      let img; try { img = cropPhoto(src, v); } catch { toast("Couldn't use that picture. Try another one."); return; }
+      await savePhoto(img);
+    }
+  }, 'photo');
+  const cv = $('#cropCv'), g = cv.getContext('2d'), zoomIn = $('#cropZoom');
+  const clamp = () => { v.ox = Math.min(0, Math.max(V - src.width * v.scale, v.ox)); v.oy = Math.min(0, Math.max(V - src.height * v.scale, v.oy)); };   // never show a gap
+  const draw = () => { g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, V, V); g.drawImage(src, v.ox, v.oy, src.width * v.scale, src.height * v.scale); };
+  const setZoom = (z, cx = V / 2, cy = V / 2) => {   // zoom around a point, keeping it under the finger
+    z = Math.min(4, Math.max(1, z)); const ix = (cx - v.ox) / v.scale, iy = (cy - v.oy) / v.scale;
+    v.zoom = z; v.scale = base * z; v.ox = cx - ix * v.scale; v.oy = cy - iy * v.scale; clamp(); draw(); zoomIn.value = z;
+  };
+  const pts = new Map(); let pinch = null;
+  cv.addEventListener('pointerdown', e => {
+    try { cv.setPointerCapture(e.pointerId); } catch {}
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: v.zoom }; }
+  });
+  cv.addEventListener('pointermove', e => {
+    const p = pts.get(e.pointerId); if (!p) return;
+    if (pts.size === 1) { v.ox += e.clientX - p.x; v.oy += e.clientY - p.y; clamp(); draw(); }
+    p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()], r = cv.getBoundingClientRect(); setZoom(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top); }
+  });
+  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  zoomIn.addEventListener('input', () => setZoom(+zoomIn.value));
+  window.__crop = v;   // tests
+  draw();
+}
+async function savePhoto(img) {
+  const mid = st.profile?.memberId; if (!mid) return;
   try {
     if (isAdmin()) { await store.commit([{ op:'set', path:`${B()}/photos/${mid}`, data: { img, at: Date.now(), by: st.user.uid } }]); toast('Photo updated 📷'); }
     else { const path = `${B()}/photoReqs/${mid}`; await store.commit([{ op:'set', path, data: { img, status: 'pending', at: Date.now(), by: st.user.uid } }]); notify('photo', path); toast('Photo sent. An admin will approve it soon.'); }
