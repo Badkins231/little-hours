@@ -1037,19 +1037,25 @@ function photoEditor(src) {
     z = Math.min(4, Math.max(1, z)); const ix = (cx - v.ox) / v.scale, iy = (cy - v.oy) / v.scale;
     v.zoom = z; v.scale = base * z; v.ox = cx - ix * v.scale; v.oy = cy - iy * v.scale; clamp(); draw(); zoomIn.value = z;
   };
+  // Fingers use touch events (iPhone Safari handles these reliably and lets us stop the page from scrolling/zooming);
+  // a mouse or pen uses pointer events.
   const pts = new Map(); let pinch = null;
-  cv.addEventListener('pointerdown', e => {
-    try { cv.setPointerCapture(e.pointerId); } catch {}
-    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: v.zoom }; }
-  });
-  cv.addEventListener('pointermove', e => {
-    const p = pts.get(e.pointerId); if (!p) return;
-    if (pts.size === 1) { v.ox += e.clientX - p.x; v.oy += e.clientY - p.y; clamp(); draw(); }
-    p.x = e.clientX; p.y = e.clientY;
+  const start = () => { if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, z: v.zoom }; } else pinch = null; };
+  const move = (id, x, y) => {
+    const p = pts.get(id); if (!p) return;
+    if (pts.size === 1) { v.ox += x - p.x; v.oy += y - p.y; clamp(); draw(); }
+    p.x = x; p.y = y;
     if (pts.size === 2 && pinch) { const [a, b] = [...pts.values()], r = cv.getBoundingClientRect(); setZoom(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / pinch.d, (a.x + b.x) / 2 - r.left, (a.y + b.y) / 2 - r.top); }
-  });
-  const up = e => { pts.delete(e.pointerId); if (pts.size < 2) pinch = null; };
+  };
+  const end = id => { pts.delete(id); start(); };
+  const tOpt = { passive: false };
+  cv.addEventListener('touchstart', e => { e.preventDefault(); for (const t of e.changedTouches) pts.set(t.identifier, { x: t.clientX, y: t.clientY }); start(); }, tOpt);
+  cv.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) move(t.identifier, t.clientX, t.clientY); }, tOpt);
+  const tEnd = e => { for (const t of e.changedTouches) end(t.identifier); };
+  cv.addEventListener('touchend', tEnd); cv.addEventListener('touchcancel', tEnd);
+  cv.addEventListener('pointerdown', e => { if (e.pointerType === 'touch') return; try { cv.setPointerCapture(e.pointerId); } catch {} pts.set('p' + e.pointerId, { x: e.clientX, y: e.clientY }); start(); });
+  cv.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') move('p' + e.pointerId, e.clientX, e.clientY); });
+  const up = e => { if (e.pointerType !== 'touch') end('p' + e.pointerId); };
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   zoomIn.addEventListener('input', () => setZoom(+zoomIn.value));
   window.__crop = v;   // tests
@@ -2355,7 +2361,14 @@ const photoInput = Object.assign(document.createElement('input'), { type: 'file'
 document.body.appendChild(photoInput);
 photoInput.addEventListener('change', () => { const f = photoInput.files?.[0]; photoInput.value = ''; uploadMyPhoto(f); });
 // Coming back to the app: notifications may have bumped the icon number while it was in the background, so re-check it.
-document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; badgeNow = null; if (!sheet.open) render(); });
+// iPhone: a pinch that lands off the photo would zoom the whole app and leave it stuck zoomed in.
+// Block page zoom while the photo screen is open, and snap any zoom back when a sheet closes or the app reopens.
+const blockZoom = e => { if (sheet.open && sheetForm.dataset.kind === 'photo') e.preventDefault(); };
+['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, blockZoom, { passive: false }));
+const vpMeta = document.querySelector('meta[name="viewport"]'), vpBase = vpMeta?.content || '';
+function unzoom() { if (!vpMeta || (window.visualViewport && visualViewport.scale <= 1.01)) return; vpMeta.content = vpBase + ', maximum-scale=1'; setTimeout(() => { vpMeta.content = vpBase; }, 300); }
+sheet.addEventListener('close', unzoom);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') return; unzoom(); badgeNow = null; if (!sheet.open) render(); });
 // Pull down at the top of any tab to reload: picks up the newest version of the app (data is already live).
 (() => {
   const ind = document.createElement('div'); ind.id = 'ptr'; document.body.appendChild(ind);
